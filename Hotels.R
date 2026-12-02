@@ -1,4 +1,5 @@
-setwd("~/Downloads/M.S. Thesis")
+# setwd("~/Downloads/M.S. Thesis")
+setwd("~/Downloads")
 library(dplyr)
 library(mosaic)
 library(MASS)

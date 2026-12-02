@@ -1,53 +1,139 @@
+# setwd("~/Downloads/M.S. Thesis")
+setwd("~/Downloads")
+source("Hotels.R")
 library(dplyr)
 library(tidytext)
 library(tidyr)
 library(glmnet)
+library(Matrix)
+N = 12147
 
+# create dataset for analysis
 
-reviews = data.frame(
-  id = 1:3,
-  text = c("The hotel had a beautiful pool",
-            "The hotel had a dirty pool",
-            "The hotel had a beautiful room"))
+italy_pos_reviews = data.frame(id = 1:37207,
+                               text = italy_hotels$Positive_Review)
 
+# form tfidf matrix
 
-tfidf_mat = reviews %>%
+italy_tfidf = italy_pos_reviews %>%
   unnest_tokens(word, text) %>% # flattens into tokens
   anti_join(stop_words, by = "word") %>% # filters stop words
   count(id, word) %>%
   bind_tf_idf(word, id, n) %>%
   cast_sparse(id, word, tf_idf)
 
-View(tfidf_mat)
+# identify missing IDs and top words
+
+missing_ids = setdiff(
+  as.character(italy_pos_reviews$id),
+  rownames(italy_tfidf)
+)
+
+length(missing_ids)
+
+# setting up regression
+
+X = italy_tfidf
+word_freq = colSums(X > 0)
+top_words = names(sort(word_freq, decreasing = TRUE))[1:N]
+X = X[, top_words, drop = FALSE]
+
+y = italy_hotels$Reviewer_Score[
+  as.integer(rownames(X))
+]
+
+model_ols = glmnet(
+  x = X,
+  y = y,
+  alpha = 0,
+  lambda = 0,
+  family = "gaussian"
+)
+
+model_ridge = cv.glmnet(
+  x = X,
+  y = y,
+  alpha = 0,
+  family = "gaussian"
+)
+
+model_lasso = cv.glmnet(
+  x = X,
+  y = y,
+  alpha = 1
+)
+
+model_elastic = cv.glmnet(
+  x = X,
+  y = y,
+  alpha = 0.5,
+  family = "gaussian"
+)
+
+
+# test TFIDF matrix
+
+# create dataset for analysis
+
+france_pos_reviews = data.frame(id = 1:59546,
+                               text = france_hotels$Positive_Review)
+
+# form tfidf matrix
+
+france_tfidf = france_pos_reviews %>%
+  unnest_tokens(word, text) %>% # flattens into tokens
+  anti_join(stop_words, by = "word") %>% # filters stop words
+  count(id, word) %>%
+  bind_tf_idf(word, id, n) %>%
+  cast_sparse(id, word, tf_idf)
+
+# identify missing IDs and top words
+
+missing_ids = setdiff(
+  as.character(france_pos_reviews$id),
+  rownames(france_tfidf)
+)
+
+top_words = colnames(X)
+X_test = france_tfidf
+missing_words = setdiff(top_words, colnames(X_test))
+
+X_test = cbind(X_test,
+               0, Matrix(
+                 0, nrow = nrow(X_test),
+                 ncol = length(missing_words),
+                 sparse = TRUE,
+                 dimnames = list(rownames(X_test), missing_words)
+               ))
+
+
+X_test = X_test[, top_words, drop = FALSE]
+y_test = france_hotels$Reviewer_Score[
+  as.integer(rownames(X_test))
+]
+
+# predictions
+
+ols_preds = as.numeric(
+  predict(model_ols, newx = X_test, s = 0)
+)
+
+ridge_preds = as.numeric(
+  predict(model_ridge, newx = X_test, s = "lambda.min")
+)
+
+lasso_preds = as.numeric(
+  predict(model_lasso, newx = X_test, s = "lambda.min")
+)
+
+elastic_preds = as.numeric(
+  predict(model_elastic, newx = X_test, s = "lambda.min")
+)
+
+sqrt(mean((y_test - ols_preds)^2))
+sqrt(mean((y_test - ridge_preds)^2))
+sqrt(mean((y_test - lasso_preds)^2))
+sqrt(mean((y_test - elastic_preds)^2))
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-predictors = c("Total_Number_of_Reviews", "Average_Score", 
-               "Review_Total_Negative_Word_Counts", 
-               "Review_Total_Positive_Word_Counts")
-
-formula = reformulate(predictors, response = "Reviewer_Score")
-X_austria = model.matrix(formula, data = austria_hotels)
-X_france = model.matrix(formula, data = france_hotels)
-
-aus_lm = lm(formula, data = austria_hotels)
-aus_reg_lm = glmnet(X_austria, austria_hotels$Reviewer_Score,
-                    alpha = 0, lambda = 1)
-
-france_lm_preds = predict(aus_lm, newdata = france_hotels)
-france_reglm_preds = predict(aus_reg_lm, newx = X_france)
-
-print(sqrt(sum((france_lm_preds-france_hotels$Reviewer_Score)^2)))
-print(sqrt(sum((france_reglm_preds-france_hotels$Reviewer_Score)^2)))
